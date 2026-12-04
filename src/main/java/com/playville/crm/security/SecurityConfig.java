@@ -1,5 +1,6 @@
 package com.playville.crm.security;
 
+import jakarta.servlet.DispatcherType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.*;
 import org.springframework.core.env.Environment;
@@ -40,6 +41,7 @@ public class SecurityConfig {
             "/auth/forgot-password",
             "/auth/reset-password",
             "/public/disclaimer/**",
+            "/actuator/health",
             "/error"
     };
 
@@ -56,6 +58,9 @@ public class SecurityConfig {
             .sessionManagement(s -> s
                     .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> {
+                // The original request was already authorised; SSE completion re-dispatches as ASYNC
+                // without a JWT, which would otherwise be rejected after the response is committed.
+                auth.dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll();
                 auth.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll();
                 auth.requestMatchers(PUBLIC_URLS).permitAll();
 
@@ -67,6 +72,7 @@ public class SecurityConfig {
                     auth.requestMatchers("/api-docs/**", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").hasRole("admin");
                 }
 
+                auth.requestMatchers("/actuator/**").denyAll();
                 auth.requestMatchers(HttpMethod.GET, "/branches", "/branches/*", "/branches/current/**").authenticated();
                 auth.requestMatchers("/branches/**").hasRole("admin");
                 auth.requestMatchers(HttpMethod.DELETE, "/**").hasRole("admin");

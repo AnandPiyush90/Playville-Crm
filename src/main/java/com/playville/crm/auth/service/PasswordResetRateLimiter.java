@@ -1,5 +1,6 @@
 package com.playville.crm.auth.service;
 
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -7,6 +8,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Service
 public class PasswordResetRateLimiter {
@@ -25,26 +27,54 @@ public class PasswordResetRateLimiter {
         long now = Instant.now().toEpochMilli();
 
         if (normalizedEmail != null) {
-            Long last = lastAccountRequest.get(normalizedEmail);
-            if (last != null && now - last < ACCOUNT_WINDOW_MS) {
+            AtomicBoolean throttled = new AtomicBoolean(false);
+            lastAccountRequest.compute(normalizedEmail, (key, last) -> {
+                if (last != null && now - last < ACCOUNT_WINDOW_MS) {
+                    throttled.set(true);
+                    return last;
+                }
+                return now;
+            });
+            if (throttled.get()) {
                 return true;
             }
-            lastAccountRequest.put(normalizedEmail, now);
         }
 
         if (normalizedIp != null) {
-            Deque<Long> history = ipRequestHistory.computeIfAbsent(normalizedIp, key -> new ArrayDeque<>());
-            long cutoff = now - IP_WINDOW_MS;
-            while (!history.isEmpty() && history.peekFirst() < cutoff) {
-                history.pollFirst();
-            }
-            if (history.size() >= MAX_IP_REQUESTS) {
+            AtomicBoolean throttled = new AtomicBoolean(false);
+            // compute() holds the entry lock, so the deque is never modified concurrently.
+            ipRequestHistory.compute(normalizedIp, (key, history) -> {
+                Deque<Long> requests = history == null ? new ArrayDeque<>() : history;
+                long cutoff = now - IP_WINDOW_MS;
+                while (!requests.isEmpty() && requests.peekFirst() < cutoff) {
+                    requests.pollFirst();
+                }
+                if (requests.size() >= MAX_IP_REQUESTS) {
+                    throttled.set(true);
+                } else {
+                    requests.addLast(now);
+                }
+                return requests;
+            });
+            if (throttled.get()) {
                 return true;
             }
-            history.addLast(now);
         }
 
         return false;
+    }
+
+    @Scheduled(fixedDelay = 5 * 60 * 1000L)
+    public void evictExpired() {
+        long now = Instant.now().toEpochMilli();
+        lastAccountRequest.values().removeIf(last -> now - last >= ACCOUNT_WINDOW_MS);
+        for (String ip : ipRequestHistory.keySet()) {
+            // Same entry lock as isThrottled(); returning null removes the entry.
+            ipRequestHistory.computeIfPresent(ip, (key, history) -> {
+                Long newest = history.peekLast();
+                return newest == null || now - newest >= IP_WINDOW_MS ? null : history;
+            });
+        }
     }
 
     private String normalize(String value) {

@@ -2,6 +2,8 @@ package com.playville.crm.dto.birthday;
 
 import com.playville.crm.entity.Purchase;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import lombok.Getter;
@@ -33,6 +35,8 @@ public class BirthdayBookingRequest {
     @Positive
     private BigDecimal baseAmount;
 
+    @DecimalMin(value = "0", message = "Discount cannot be negative")
+    @DecimalMax(value = "100", message = "Discount cannot exceed 100%")
     private BigDecimal discountPct;
     private BigDecimal advancePaid;
 

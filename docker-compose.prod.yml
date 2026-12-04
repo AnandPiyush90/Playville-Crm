@@ -1,11 +1,19 @@
 name: playville
 
+# Rotate container logs so they cannot fill the VPS disk (default json-file logs grow forever).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   db:
     image: mysql:8.4
     restart: unless-stopped
     mem_limit: 4g
     cpus: 1.50
+    logging: *default-logging
     env_file:
       - .env
     environment:
@@ -13,12 +21,17 @@ services:
       MYSQL_USER: ${MYSQL_USER}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD}
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      # Same zone the app uses, so DEFAULT CURRENT_TIMESTAMP columns match app-written times.
+      TZ: Asia/Kolkata
     ports:
+      # Loopback only: reachable through an SSH tunnel, never from the internet.
       - "127.0.0.1:3307:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$${MYSQL_ROOT_PASSWORD} --silent"]
+      # TCP (127.0.0.1), not the socket: during first-time init MySQL's temporary server answers on the
+      # socket only, which would report healthy before the app can actually connect.
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$${MYSQL_ROOT_PASSWORD}\" mysqladmin ping -h 127.0.0.1 -u root --silent"]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -28,6 +41,7 @@ services:
     restart: unless-stopped
     mem_limit: 3g
     cpus: 2.00
+    logging: *default-logging
     env_file:
       - .env
     environment:
@@ -36,12 +50,58 @@ services:
       SPRING_DATASOURCE_USERNAME: ${MYSQL_USER}
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD}
       TZ: Asia/Kolkata
-      JAVA_TOOL_OPTIONS: "-Xms512m -Xmx2g -Djava.awt.headless=true"
+      JAVA_TOOL_OPTIONS: "-Xms512m -Xmx2g -Djava.awt.headless=true -XX:+ExitOnOutOfMemoryError"
     ports:
+      # Loopback only. Public traffic must go through Caddy (HTTPS). Do not change this to 0.0.0.0:
+      # Docker publishes ports with its own iptables rules, which bypass ufw.
       - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/v1/actuator/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      retries: 3
+    depends_on:
+      db:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    mem_limit: 256m
+    logging: *default-logging
+    environment:
+      PLAYVILLE_API_DOMAIN: ${PLAYVILLE_API_DOMAIN:?PLAYVILLE_API_DOMAIN must be set in .env}
+      PLAYVILLE_ACME_EMAIL: ${PLAYVILLE_ACME_EMAIL:?PLAYVILLE_ACME_EMAIL must be set in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificates and ACME account; keep this volume so certificates survive restarts.
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+
+  phpmyadmin:
+    image: phpmyadmin:5-apache
+    profiles: ["db-admin"]
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      PMA_HOST: db
+      PMA_PORT: 3306
+      UPLOAD_LIMIT: 256M
+    ports:
+      - "127.0.0.1:8081:80"
     depends_on:
       db:
         condition: service_healthy
 
 volumes:
   mysql_data:
+  caddy_data:
+  caddy_config:

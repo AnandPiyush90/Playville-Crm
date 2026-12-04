@@ -214,14 +214,14 @@ public class CheckinService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Checkin", checkinId));
 
+        if (!checkin.getBranch().getId().equals(BranchContext.getBranchId()))
+            throw new BranchAccessDeniedException();
+
         if (checkin.getStatus() == Checkin.CheckinStatus.Completed)
             return toCheckoutResponse(checkin, checkin.getCustomer(), false);
         if (checkin.getStatus() != Checkin.CheckinStatus.Active)
             throw new BusinessRuleException(
                     "Check-in is already " + checkin.getStatus().name());
-
-        if (!checkin.getBranch().getId().equals(BranchContext.getBranchId()))
-            throw new BranchAccessDeniedException();
 
         Customer customer = checkin.getCustomer();
         Integer  branchId = BranchContext.getBranchId();

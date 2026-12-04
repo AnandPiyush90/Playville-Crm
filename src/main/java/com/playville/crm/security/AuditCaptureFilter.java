@@ -73,7 +73,9 @@ public class AuditCaptureFilter extends OncePerRequestFilter {
         if (p.contains("/reactivate")) return "REACTIVATE";
         return switch (method) { case "POST" -> "CREATE"; case "DELETE" -> "DELETE"; default -> "UPDATE"; };
     }
-    private String clientIp(HttpServletRequest request) { String forwarded = request.getHeader("X-Forwarded-For"); return forwarded == null ? request.getRemoteAddr() : forwarded.split(",")[0].trim(); }
+    // Trusted proxy headers are resolved by the servlet container (server.forward-headers-strategy=native),
+    // so the remote address is the real client IP and cannot be forged by a request header.
+    private String clientIp(HttpServletRequest request) { return request.getRemoteAddr(); }
     private String human(String value) { String lower = value.replace('_', ' ').toLowerCase(Locale.ROOT); return Character.toUpperCase(lower.charAt(0)) + lower.substring(1); }
     private String truncate(String value, int max) { return value == null || value.length() <= max ? value : value.substring(0, max); }
     private String metadataJson(Map<String,Object> metadata) {

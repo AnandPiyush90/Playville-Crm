@@ -81,15 +81,52 @@ class PasswordResetServiceTest {
 
         var token = new com.playville.crm.auth.entity.PasswordResetToken();
         token.setEmail("staff@example.com");
-        token.setTokenHash(new BCryptPasswordEncoder().encode("abc-token"));
+        token.setTokenHash(PasswordResetService.hashToken("abc-token"));
         token.setExpiresAt(java.time.LocalDateTime.now().plusMinutes(10));
-        when(passwordResetTokenRepository.findActiveTokens(any())).thenReturn(java.util.List.of(token));
+        when(passwordResetTokenRepository.findByTokenHashForUpdate(PasswordResetService.hashToken("abc-token")))
+                .thenReturn(Optional.of(token));
 
         var result = passwordResetService.resetPassword("abc-token", "newStrongPassword123!");
 
         assertTrue(result.isSuccess());
         assertNotEquals("oldhash", staff.getPasswordHash());
+        assertEquals(1, staff.getTokenVersion());
         verify(passwordResetTokenRepository).save(any());
         verify(staffRepository).save(staff);
+    }
+
+    @Test
+    void requestPasswordReset_storesOnlyTheHashOfTheEmailedToken() {
+        Staff staff = new Staff();
+        Branch branch = new Branch();
+        branch.setId(7);
+        staff.setBranch(branch);
+        staff.setEmail("staff@example.com");
+        when(staffRepository.findByEmailIgnoreCase("staff@example.com")).thenReturn(Optional.of(staff));
+
+        passwordResetService.requestPasswordReset("staff@example.com");
+
+        ArgumentCaptor<String> rawToken = ArgumentCaptor.forClass(String.class);
+        verify(passwordResetMailService).sendPasswordResetEmail(eq(7), eq("staff@example.com"), rawToken.capture());
+        ArgumentCaptor<com.playville.crm.auth.entity.PasswordResetToken> saved =
+                ArgumentCaptor.forClass(com.playville.crm.auth.entity.PasswordResetToken.class);
+        verify(passwordResetTokenRepository).save(saved.capture());
+        assertEquals(PasswordResetService.hashToken(rawToken.getValue()), saved.getValue().getTokenHash());
+        assertNotEquals(rawToken.getValue(), saved.getValue().getTokenHash());
+    }
+
+    @Test
+    void resetPassword_rejectsUnknownAndAlreadyUsedTokens() {
+        when(passwordResetTokenRepository.findByTokenHashForUpdate(any())).thenReturn(Optional.empty());
+        assertFalse(passwordResetService.resetPassword("unknown-token", "newStrongPassword123!").isSuccess());
+
+        var used = new com.playville.crm.auth.entity.PasswordResetToken();
+        used.setEmail("staff@example.com");
+        used.setExpiresAt(java.time.LocalDateTime.now().plusMinutes(10));
+        used.setUsedAt(java.time.LocalDateTime.now());
+        when(passwordResetTokenRepository.findByTokenHashForUpdate(PasswordResetService.hashToken("used-token")))
+                .thenReturn(Optional.of(used));
+        assertFalse(passwordResetService.resetPassword("used-token", "newStrongPassword123!").isSuccess());
+        verify(staffRepository, never()).save(any());
     }
 }

@@ -17,6 +17,28 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: playville_test
+          MYSQL_USER: playville
+          MYSQL_PASSWORD: ci-only-password
+          MYSQL_ROOT_PASSWORD: ci-only-root-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      # Throwaway values for the CI database and test context only.
+      SPRING_DATASOURCE_URL: jdbc:mysql://127.0.0.1:3306/playville_test?useSSL=false&serverTimezone=Asia/Kolkata&allowPublicKeyRetrieval=true&characterEncoding=UTF-8
+      SPRING_DATASOURCE_USERNAME: playville
+      SPRING_DATASOURCE_PASSWORD: ci-only-password
+      PLAYVILLE_JWT_SECRET: ci-only-jwt-secret-not-used-anywhere-else-0123456789
+      PLAYVILLE_EMAIL_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -96,4 +118,4 @@ jobs:
         run: |
           IMAGE_NAME="ghcr.io/${GITHUB_REPOSITORY,,}"
           ssh -i ~/.ssh/id_ed25519 "$VPS_USER@$VPS_HOST" \
-            "cd '$VPS_APP_DIR' && git pull --ff-only && export PLAYVILLE_IMAGE='$IMAGE_NAME:${{ github.sha }}' && docker compose pull app && docker compose up -d app && docker compose ps"
+            "cd '$VPS_APP_DIR' && git pull --ff-only && sed -i 's|^PLAYVILLE_IMAGE=.*|PLAYVILLE_IMAGE=$IMAGE_NAME:${{ github.sha }}|' .env && export PLAYVILLE_IMAGE='$IMAGE_NAME:${{ github.sha }}' && docker compose -f docker-compose.prod.yml pull app && docker compose -f docker-compose.prod.yml up -d app && docker compose -f docker-compose.prod.yml ps"

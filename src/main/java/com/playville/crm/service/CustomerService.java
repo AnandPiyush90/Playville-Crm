@@ -50,7 +50,30 @@ public class CustomerService {
         Customer c = customerRepository.findByPhoneNumber(phone)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "No customer found with phone: " + phone));
-        return toDto(c);
+        if (isHomeBranch(c)) return toDto(c);
+        // Visiting branch: return only what is needed to check the customer in.
+        CustomerDto full = toDto(c);
+        return CustomerDto.builder()
+                .id(full.getId())
+                .phoneNumber(full.getPhoneNumber())
+                .parentName(full.getParentName())
+                .globalSessionBalance(full.getGlobalSessionBalance())
+                .currentPackageName(full.getCurrentPackageName())
+                .homeBranchId(full.getHomeBranchId())
+                .homeBranchCode(full.getHomeBranchCode())
+                .disclaimerAccepted(full.isDisclaimerAccepted())
+                .totalVisits(full.getTotalVisits())
+                .isActive(full.isActive())
+                .kids(full.getKids().stream().map(k -> KidDto.builder()
+                        .id(k.getId())
+                        .kidName(k.getKidName())
+                        .ageInYears(k.getAgeInYears())
+                        .gender(k.getGender())
+                        .specialNotes(k.getSpecialNotes())
+                        .isActive(k.isActive())
+                        .eligible(k.isEligible())
+                        .build()).toList())
+                .build();
     }
 
     @Transactional
@@ -141,8 +164,12 @@ public class CustomerService {
                 .orElseThrow(() -> new ResourceNotFoundException("Customer", id));
     }
 
+    private boolean isHomeBranch(Customer c) {
+        return c.getHomeBranch().getId().equals(BranchContext.getBranchId());
+    }
+
     private void assertBranchAccess(Customer c) {
-        if (!c.getHomeBranch().getId().equals(BranchContext.getBranchId()))
+        if (!isHomeBranch(c))
             throw new BranchAccessDeniedException();
     }
 

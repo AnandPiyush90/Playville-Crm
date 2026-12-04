@@ -19,15 +19,42 @@ import static org.mockito.Mockito.*;
 class DisclaimerServiceTest {
     private final DisclaimerTemplateRepository templates = mock(DisclaimerTemplateRepository.class);
     private final BranchRepository branches = mock(BranchRepository.class);
+    private final DisclaimerAcceptanceRepository acceptances = mock(DisclaimerAcceptanceRepository.class);
+    private final CustomerRepository customers = mock(CustomerRepository.class);
     private final DisclaimerService service = new DisclaimerService(
             templates, mock(CustomerOnboardingDraftRepository.class),
-            mock(DisclaimerSigningRequestRepository.class), mock(DisclaimerAcceptanceRepository.class),
+            mock(DisclaimerSigningRequestRepository.class), acceptances,
             branches, new ObjectMapper(), mock(BranchEmailService.class), mock(NotificationDeliveryService.class),
-            mock(EmailTemplateService.class), mock(PlayvilleDisclaimerCopy.class), mock(DisclaimerStatusStream.class));
+            mock(EmailTemplateService.class), mock(PlayvilleDisclaimerCopy.class), mock(DisclaimerStatusStream.class),
+            customers);
 
     @AfterEach
     void clearContext() {
         BranchContext.clear();
+    }
+
+    @Test
+    void homeBranchSeesFullAcceptanceHistory() {
+        Customer customer = Customer.builder().id(7).homeBranch(Branch.builder().id(1).build()).build();
+        when(customers.findById(7)).thenReturn(Optional.of(customer));
+        BranchContext.set(1, "PV1");
+
+        service.customerAcceptances(7);
+
+        verify(acceptances).findByCustomerIdOrderByAcceptedAtDesc(7);
+        verify(acceptances, never()).findByCustomerIdAndBranchIdOrderByAcceptedAtDesc(any(), any());
+    }
+
+    @Test
+    void otherBranchOnlySeesAcceptancesSignedAtThatBranch() {
+        Customer customer = Customer.builder().id(7).homeBranch(Branch.builder().id(1).build()).build();
+        when(customers.findById(7)).thenReturn(Optional.of(customer));
+        BranchContext.set(2, "PV2");
+
+        service.customerAcceptances(7);
+
+        verify(acceptances).findByCustomerIdAndBranchIdOrderByAcceptedAtDesc(7, 2);
+        verify(acceptances, never()).findByCustomerIdOrderByAcceptedAtDesc(any());
     }
 
     @Test

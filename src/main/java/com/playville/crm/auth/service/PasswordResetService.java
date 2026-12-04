@@ -11,10 +11,13 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Base64;
-import java.util.List;
+import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Optional;
 
@@ -63,7 +66,7 @@ public class PasswordResetService {
 
         passwordResetTokenRepository.deleteByEmail(accountEmail);
         String rawToken = generateToken();
-        String tokenHash = passwordEncoder.encode(rawToken);
+        String tokenHash = hashToken(rawToken);
 
         PasswordResetToken resetToken = new PasswordResetToken();
         resetToken.setEmail(accountEmail);
@@ -72,9 +75,11 @@ public class PasswordResetService {
         resetToken.setExpiresAt(resetToken.getCreatedAt().plusMinutes(TOKEN_TTL_MINUTES));
         passwordResetTokenRepository.save(resetToken);
 
+        // Sent asynchronously and never allowed to fail this request: the response must look identical
+        // (same body, status and timing) whether or not the email belongs to an account.
         Integer branchId = staff.getBranch() != null ? staff.getBranch().getId() : null;
         passwordResetMailService.sendPasswordResetEmail(branchId, accountEmail, rawToken);
-        passwordResetAuditService.logPasswordResetRequest(accountEmail, ipAddress, "sent");
+        passwordResetAuditService.logPasswordResetRequest(accountEmail, ipAddress, "queued");
 
         return ApiResponse.success("If an account exists, password reset instructions have been sent.");
     }
@@ -91,15 +96,9 @@ public class PasswordResetService {
             return ApiResponse.failure("Password must be at least 8 characters long.");
         }
 
-        List<PasswordResetToken> activeTokens = passwordResetTokenRepository.findActiveTokens(LocalDateTime.now());
-        PasswordResetToken matchedToken = null;
-
-        for (PasswordResetToken candidate : activeTokens) {
-            if (passwordEncoder.matches(token, candidate.getTokenHash())) {
-                matchedToken = candidate;
-                break;
-            }
-        }
+        PasswordResetToken matchedToken = passwordResetTokenRepository
+                .findByTokenHashForUpdate(hashToken(token.trim()))
+                .orElse(null);
 
         if (matchedToken == null) {
             passwordResetAuditService.logInvalidTokenAttempt(maskToken(token));
@@ -129,6 +128,19 @@ public class PasswordResetService {
         passwordResetAuditService.logPasswordResetSuccess(staff.getId(), matchedToken.getEmail());
 
         return ApiResponse.success("Password updated successfully.");
+    }
+
+    /**
+     * Tokens are 256 random bits, so a fast SHA-256 digest is sufficient (no brute-forceable input) and
+     * lets the token be looked up by its unique hash. A database leak still does not reveal usable tokens.
+     */
+    public static String hashToken(String rawToken) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(rawToken.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 not available", e);
+        }
     }
 
     private String generateToken() {

@@ -5,5 +5,5 @@ import lombok.*;
     @NotBlank private String templateCode;
     @NotBlank private String version;
     @NotBlank private String title;
-    @NotBlank private String contentHtml;
+    @NotBlank @Size(max = 200_000) private String contentHtml;
 }

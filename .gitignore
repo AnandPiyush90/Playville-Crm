@@ -2,7 +2,8 @@ HELP.md
 target/
 .env
 .mvn/wrapper/maven-wrapper.jar
-src/main/resources/application.properties
+*.jar
+# application.properties is tracked and must never contain secrets; local values belong in .env.
 src/main/resources/application-*.properties
 !src/main/resources/application-prod.properties
 *.log

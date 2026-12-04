@@ -26,6 +26,7 @@ import java.util.*;
     private final EmailTemplateService emailTemplateService;
     private final PlayvilleDisclaimerCopy playvilleDisclaimerCopy;
         private final DisclaimerStatusStream statusStream;
+    private final CustomerRepository customers;
     @Value("${app.disclaimer.public-base-url}") private String publicBaseUrl;
     @Transactional(readOnly=true) public DisclaimerView sampleTemplate(){
         return DisclaimerView.builder()
@@ -38,7 +39,7 @@ import java.util.*;
     }
     @Transactional public DisclaimerView createTemplate(TemplateRequest r){
         Branch b=branch();
-        DisclaimerTemplate t=templates.save(DisclaimerTemplate.builder().branch(b).templateCode(r.getTemplateCode()).version(r.getVersion()).title(r.getTitle()).contentHtml(r.getContentHtml()).build());
+        DisclaimerTemplate t=templates.save(DisclaimerTemplate.builder().branch(b).templateCode(r.getTemplateCode()).version(r.getVersion()).title(r.getTitle()).contentHtml(DisclaimerHtmlSanitizer.sanitize(r.getContentHtml())).build());
         return template(t);
     }
     @Transactional(readOnly=true) public List<DisclaimerView> listTemplates(){
@@ -50,7 +51,7 @@ import java.util.*;
         t.setTemplateCode(r.getTemplateCode());
         t.setVersion(r.getVersion());
         t.setTitle(r.getTitle());
-        t.setContentHtml(r.getContentHtml());
+        t.setContentHtml(DisclaimerHtmlSanitizer.sanitize(r.getContentHtml()));
         return template(t);
     }
     @Transactional public DisclaimerView newDraftFrom(Long id){
@@ -60,7 +61,7 @@ import java.util.*;
                 .templateCode(source.getTemplateCode())
                 .version("draft-"+System.currentTimeMillis())
                 .title(source.getTitle())
-                .contentHtml(source.getContentHtml())
+                .contentHtml(DisclaimerHtmlSanitizer.sanitize(source.getContentHtml()))
                 .status("DRAFT")
                 .build());
         return template(draft);
@@ -159,7 +160,7 @@ import java.util.*;
             d.getId(), "TABLET_SIGNATURE", List.of("CREATED", "OPENED", "VERIFIED"));
         if(active.isPresent())return request(active.get());
         d.setStatus("AWAITING_SIGNATURE");
-        DisclaimerSigningRequest q=requests.save(DisclaimerSigningRequest.builder().branch(b).draft(d).template(b.getActiveDisclaimerTemplate()).channel("TABLET_SIGNATURE").status("OPENED").idempotencyKey(key).expiresAt(d.getExpiresAt()).build());
+        DisclaimerSigningRequest q=requests.save(DisclaimerSigningRequest.builder().branch(b).draft(d).template(b.getActiveDisclaimerTemplate()).channel("TABLET_SIGNATURE").idempotencyKey(key).expiresAt(d.getExpiresAt()).build());
         return request(q);
     }
     @Transactional public DisclaimerView emailRequest(Long draftId,String key){
@@ -226,7 +227,13 @@ import java.util.*;
         return acceptance(a);
     }
     @Transactional(readOnly=true) public List<DisclaimerView> customerAcceptances(Integer customerId){
-        return acceptances.findByCustomerIdOrderByAcceptedAtDesc(customerId).stream().map(this::acceptance).toList();
+        Customer customer=customers.findById(customerId).orElseThrow(()->new ResourceNotFoundException("Customer",customerId));
+        Integer branchId=BranchContext.getBranchId();
+        // The home branch sees the full history; other branches only see acceptances signed at their own branch.
+        List<DisclaimerAcceptance> rows=customer.getHomeBranch().getId().equals(branchId)
+                ? acceptances.findByCustomerIdOrderByAcceptedAtDesc(customerId)
+                : acceptances.findByCustomerIdAndBranchIdOrderByAcceptedAtDesc(customerId,branchId);
+        return rows.stream().map(this::acceptance).toList();
     }
     @Transactional(readOnly=true) public List<DisclaimerView> branchAcceptances(){
         return acceptances.findByBranchIdOrderByAcceptedAtDesc(BranchContext.getBranchId()).stream().map(this::acceptance).toList();

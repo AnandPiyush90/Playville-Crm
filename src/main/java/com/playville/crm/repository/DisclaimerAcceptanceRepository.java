@@ -12,6 +12,7 @@ public interface DisclaimerAcceptanceRepository extends JpaRepository<Disclaimer
     Optional<DisclaimerAcceptance> findByRequestId(Long requestId);
     Optional<DisclaimerAcceptance> findByDraftId(Long draftId);
     List<DisclaimerAcceptance> findByCustomerIdOrderByAcceptedAtDesc(Integer customerId);
+    List<DisclaimerAcceptance> findByCustomerIdAndBranchIdOrderByAcceptedAtDesc(Integer customerId, Integer branchId);
     @Query("select a from DisclaimerAcceptance a left join fetch a.customer left join fetch a.draft left join fetch a.request where a.branch.id = :branchId order by a.acceptedAt desc")
     List<DisclaimerAcceptance> findByBranchIdOrderByAcceptedAtDesc(@Param("branchId") Integer branchId);
 }

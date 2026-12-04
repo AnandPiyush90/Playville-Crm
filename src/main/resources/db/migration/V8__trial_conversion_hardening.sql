@@ -9,9 +9,9 @@ ALTER TABLE pv_checkins
      GENERATED ALWAYS AS (CASE WHEN status = 'Active' THEN customer_id ELSE NULL END) STORED,
  ADD UNIQUE KEY uq_one_active_checkin_per_customer (active_customer_id);
 
-ALTER TABLE pv_purchases
- ADD COLUMN idempotency_key VARCHAR(100) NULL,
- ADD UNIQUE KEY uq_purchase_idempotency_key (idempotency_key);
+-- pv_purchases.idempotency_key is added by V20 (the production schema was baselined at V8, so this
+-- migration never ran there). Adding it here as well made fresh installs fail at V20 with a
+-- duplicate column.
 
 ALTER TABLE pv_onboarding_idempotency
  MODIFY COLUMN customer_id INT UNSIGNED NULL,

@@ -2,6 +2,7 @@ package com.playville.crm.auth;
 
 import com.playville.crm.auth.dto.ForgotPasswordRequest;
 import com.playville.crm.auth.dto.ResetPasswordRequest;
+import com.playville.crm.auth.service.PasswordResetRequestDispatcher;
 import com.playville.crm.auth.service.PasswordResetService;
 import com.playville.crm.common.ApiResponse;
 import com.playville.crm.exception.ResourceNotFoundException;
@@ -12,9 +13,13 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.env.Environment;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.*;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
@@ -31,16 +36,36 @@ public class AuthController {
     private final PasswordEncoder       passwordEncoder;
     private final Environment           environment;
     private final PasswordResetService passwordResetService;
+    private final PasswordResetRequestDispatcher passwordResetRequestDispatcher;
+    private final StaffDetailsService  staffDetailsService;
+    private final LoginAttemptService  loginAttemptService;
 
     @Operation(summary = "Staff login", description = "Returns JWT for branch-scoped access")
     @PostMapping("/login")
     public ResponseEntity<ApiResponse<LoginResponse>> login(
-            @Valid @RequestBody LoginRequest request) {
+            @Valid @RequestBody LoginRequest request,
+            HttpServletRequest httpRequest) {
 
-        Authentication auth = authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(
-                        request.getUsername(),
-                        request.getPassword()));
+        String clientIp = httpRequest.getRemoteAddr();
+        long retryAfter = loginAttemptService.secondsUntilAllowed(request.getUsername(), clientIp);
+        if (retryAfter > 0) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .header(HttpHeaders.RETRY_AFTER, String.valueOf(retryAfter))
+                    .body(ApiResponse.failure("Too many failed login attempts. Try again in "
+                            + Math.max(1, retryAfter / 60) + " minute(s)."));
+        }
+
+        Authentication auth;
+        try {
+            auth = authenticationManager.authenticate(
+                    new UsernamePasswordAuthenticationToken(
+                            request.getUsername(),
+                            request.getPassword()));
+        } catch (AuthenticationException e) {
+            loginAttemptService.recordFailure(request.getUsername(), clientIp);
+            throw e;
+        }
+        loginAttemptService.recordSuccess(request.getUsername());
 
         StaffPrincipal principal = (StaffPrincipal) auth.getPrincipal();
         String token = jwtTokenProvider.generateToken(principal);
@@ -62,8 +87,8 @@ public class AuthController {
     public ResponseEntity<ApiResponse<Void>> forgotPassword(
             @Valid @RequestBody ForgotPasswordRequest request,
             HttpServletRequest httpRequest) {
-        ApiResponse<Void> response = passwordResetService.requestPasswordReset(request.getEmail(), resolveClientIp(httpRequest));
-        return ResponseEntity.ok(response);
+        passwordResetRequestDispatcher.dispatch(request.getEmail(), httpRequest.getRemoteAddr());
+        return ResponseEntity.ok(ApiResponse.success("If an account exists, password reset instructions have been sent."));
     }
 
     @Operation(summary = "Reset password using token", description = "Validates the reset token and updates the staff password")
@@ -76,8 +101,9 @@ public class AuthController {
     @Operation(summary = "Token check", description = "Returns current staff info from JWT")
     @GetMapping("/me")
     public ResponseEntity<ApiResponse<LoginResponse>> me(
-            @CurrentStaff StaffPrincipal principal) {
+            @AuthenticationPrincipal String username) {
 
+        StaffPrincipal principal = (StaffPrincipal) staffDetailsService.loadUserByUsername(username);
         LoginResponse response = LoginResponse.builder()
                 .username(principal.getUsername())
                 .role(principal.getRole())
@@ -86,18 +112,6 @@ public class AuthController {
                 .build();
 
         return ResponseEntity.ok(ApiResponse.success(response));
-    }
-
-    private String resolveClientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(",")[0].trim();
-        }
-        String realIp = request.getHeader("X-Real-IP");
-        if (realIp != null && !realIp.isBlank()) {
-            return realIp.trim();
-        }
-        return request.getRemoteAddr();
     }
 
     // ─── Dev/QA only — never exposed in production ──────────────

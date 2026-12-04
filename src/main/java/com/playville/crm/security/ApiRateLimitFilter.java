@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
@@ -33,7 +34,14 @@ public class ApiRateLimitFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(HttpServletRequest request) {
         if ("OPTIONS".equals(request.getMethod())) return true;
         String path = request.getRequestURI();
-        return path.endsWith("/error") || path.endsWith("/auth/login");
+        return path.endsWith("/error") || path.endsWith("/actuator/health");
+    }
+
+    @Scheduled(fixedDelay = 5 * 60 * 1000L)
+    public void evictExpiredWindows() {
+        long now = System.currentTimeMillis();
+        long windowMillis = Math.max(1, windowSeconds) * 1000L;
+        windows.values().removeIf(window -> now - window.startedAt >= windowMillis);
     }
 
     @Override

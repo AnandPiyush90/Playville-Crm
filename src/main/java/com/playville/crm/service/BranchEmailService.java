@@ -83,8 +83,11 @@ public class BranchEmailService {
         sender.setHost(config.getHost()); sender.setPort(config.getPort()); sender.setUsername(user); sender.setPassword(password); sender.setProtocol("smtp"); sender.setDefaultEncoding(StandardCharsets.UTF_8.name());
         Properties props=sender.getJavaMailProperties();
         props.put("mail.smtp.auth","true"); props.put("mail.smtp.connectiontimeout","15000"); props.put("mail.smtp.timeout","20000"); props.put("mail.smtp.writetimeout","20000");
-        if("SSL_TLS".equals(config.getTlsMode()) || config.getPort()==465) { props.put("mail.smtp.ssl.enable","true"); props.put("mail.smtp.ssl.trust", config.getHost()); }
-        else { props.put("mail.smtp.starttls.enable","true"); props.put("mail.smtp.starttls.required","true"); props.put("mail.smtp.ssl.trust", config.getHost()); }
+        // Certificates are validated against the JVM trust store and the hostname is checked, so a
+        // network attacker cannot impersonate the SMTP server and capture the branch credentials.
+        props.put("mail.smtp.ssl.checkserveridentity","true");
+        if("SSL_TLS".equals(config.getTlsMode()) || config.getPort()==465) { props.put("mail.smtp.ssl.enable","true"); }
+        else { props.put("mail.smtp.starttls.enable","true"); props.put("mail.smtp.starttls.required","true"); }
         MimeMessage message=sender.createMimeMessage();
         MimeMessageHelper helper=new MimeMessageHelper(message, attachment!=null, StandardCharsets.UTF_8.name());
         helper.setFrom(config.getFromEmail(), config.getFromName()); helper.setTo(destination); helper.setSubject(subject); helper.setText(body, false);

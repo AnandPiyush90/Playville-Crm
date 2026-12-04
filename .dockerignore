@@ -4,7 +4,10 @@
 .vscode
 target
 *.log
+*.jar
+src/main/resources/application-local.properties
 docker-compose*.yml
 .env
 README*
 docs
+deploy

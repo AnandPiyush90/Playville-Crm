@@ -7,7 +7,10 @@ import com.playville.crm.entity.*;
 import com.playville.crm.exception.*;
 import com.playville.crm.repository.*;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.*;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,6 +23,10 @@ import java.util.List;
 public class PurchaseService {
 
     private static final BigDecimal GST_RATE = new BigDecimal("0.18");
+
+    /** Largest discount, as a percentage of the package price, a staff-role user may apply without a manager. */
+    @Value("${app.purchase.staff-max-discount-percent:10}")
+    private BigDecimal staffMaxDiscountPercent = BigDecimal.TEN;
 
     private final PurchaseRepository        purchaseRepository;
     private final CustomerRepository        customerRepository;
@@ -94,6 +101,7 @@ public class PurchaseService {
 
         BigDecimal discount = req.getDiscountApplied() != null
                 ? req.getDiscountApplied() : BigDecimal.ZERO;
+        validateDiscount(discount, pkg.getTotalPrice());
         BigDecimal amountAfterDiscount = pkg.getTotalPrice().subtract(discount);
         BigDecimal gst = amountAfterDiscount.multiply(GST_RATE)
                 .divide(BigDecimal.ONE.add(GST_RATE), 2, RoundingMode.HALF_UP);
@@ -160,6 +168,27 @@ public class PurchaseService {
                     return toResponse(p, p.getCustomer(), p.getPlayvillePackage());
                 })
                 .toList();
+    }
+
+    private void validateDiscount(BigDecimal discount, BigDecimal price) {
+        if (discount.signum() == 0) return;
+        if (discount.signum() < 0)
+            throw new BusinessRuleException("DISCOUNT_INVALID: Discount cannot be negative");
+        if (discount.compareTo(price) > 0)
+            throw new BusinessRuleException("DISCOUNT_EXCEEDS_PRICE: Discount cannot exceed the package price of " + price);
+        if (currentUserIsManagerOrAdmin()) return;
+        BigDecimal staffLimit = price.multiply(staffMaxDiscountPercent)
+                .divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
+        if (discount.compareTo(staffLimit) > 0)
+            throw new BusinessRuleException("DISCOUNT_APPROVAL_REQUIRED: Discounts above "
+                    + staffMaxDiscountPercent.stripTrailingZeros().toPlainString()
+                    + "% of the package price must be applied by a manager or admin");
+    }
+
+    private boolean currentUserIsManagerOrAdmin() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        return authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_admin".equals(a.getAuthority()) || "ROLE_manager".equals(a.getAuthority()));
     }
 
     private PurchaseResponse toResponse(Purchase p, Customer c,
