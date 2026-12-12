@@ -2,7 +2,7 @@
 # Nightly MySQL backup for the production Docker deployment.
 #
 # Cron example (as the deploy user, runs at 02:30 server time):
-#   30 2 * * * bash /home/deploy/apps/playville-crm/deploy/backup-db.sh >> /home/deploy/backups/backup.log 2>&1
+#   30 2 * * * bash /docker/playville/deploy/backup-db.sh >> /home/deploy/backups/backup.log 2>&1
 #
 # Backups are written to BACKUP_DIR and pruned after KEEP_DAYS. Copy them off the server as well
 # (for example with rclone or Hostinger's snapshot feature); a backup on the same disk does not
@@ -13,7 +13,8 @@ cd "$(dirname "$0")/.."
 
 BACKUP_DIR="${BACKUP_DIR:-$HOME/backups/playville}"
 KEEP_DAYS="${KEEP_DAYS:-14}"
-COMPOSE=(docker compose -f docker-compose.prod.yml)
+# On the VPS, CI uploads docker-compose.prod.yml as docker-compose.yml, so plain `docker compose` is prod.
+COMPOSE=(docker compose)
 
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"

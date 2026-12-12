@@ -163,6 +163,25 @@ import java.util.*;
         DisclaimerSigningRequest q=requests.save(DisclaimerSigningRequest.builder().branch(b).draft(d).template(b.getActiveDisclaimerTemplate()).channel("TABLET_SIGNATURE").idempotencyKey(key).expiresAt(d.getExpiresAt()).build());
         return request(q);
     }
+    /**
+     * Creates the onboarding draft and its tablet signing request in one round trip and one transaction.
+     * Replaying the same Idempotency-Key returns the same draft and request.
+     */
+    @Transactional public DisclaimerView startTabletSigning(DraftRequest r,String key){
+        if(key==null||key.isBlank())throw new BusinessRuleException("Idempotency-Key header is required");
+        if(key.length()>90)throw new BusinessRuleException("Idempotency-Key is too long");
+        DisclaimerView draft=createDraft(r,key);
+        DisclaimerView request=tabletRequest(draft.getId(),key+":tablet");
+        request.setDraftId(draft.getId());
+        return request;
+    }
+    /** Active published disclaimer for the current branch, so the signing screen can be shown before any data is created. */
+    @Transactional(readOnly=true) public DisclaimerView activeTemplate(){
+        DisclaimerTemplate t=branch().getActiveDisclaimerTemplate();
+        if(t==null||!"PUBLISHED".equals(t.getStatus()))
+            throw new BusinessRuleException("DISCLAIMER_CONFIGURATION_REQUIRED: No active disclaimer template");
+        return template(t);
+    }
     @Transactional public DisclaimerView emailRequest(Long draftId,String key){
         if(key==null||key.isBlank())throw new BusinessRuleException("Idempotency-Key header is required");
         CustomerOnboardingDraft d=draftOwned(draftId);

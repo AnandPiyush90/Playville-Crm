@@ -3,17 +3,24 @@ package com.playville.crm.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.playville.crm.context.BranchContext;
 import com.playville.crm.dto.disclaimer.DisclaimerView;
+import com.playville.crm.dto.disclaimer.DraftRequest;
 import com.playville.crm.entity.Branch;
 import com.playville.crm.entity.Customer;
+import com.playville.crm.entity.CustomerOnboardingDraft;
 import com.playville.crm.entity.DisclaimerAcceptance;
+import com.playville.crm.entity.DisclaimerSigningRequest;
 import com.playville.crm.entity.DisclaimerTemplate;
+import com.playville.crm.exception.BusinessRuleException;
 import com.playville.crm.repository.*;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
 class DisclaimerServiceTest {
@@ -21,9 +28,10 @@ class DisclaimerServiceTest {
     private final BranchRepository branches = mock(BranchRepository.class);
     private final DisclaimerAcceptanceRepository acceptances = mock(DisclaimerAcceptanceRepository.class);
     private final CustomerRepository customers = mock(CustomerRepository.class);
+    private final CustomerOnboardingDraftRepository drafts = mock(CustomerOnboardingDraftRepository.class);
+    private final DisclaimerSigningRequestRepository requests = mock(DisclaimerSigningRequestRepository.class);
     private final DisclaimerService service = new DisclaimerService(
-            templates, mock(CustomerOnboardingDraftRepository.class),
-            mock(DisclaimerSigningRequestRepository.class), acceptances,
+            templates, drafts, requests, acceptances,
             branches, new ObjectMapper(), mock(BranchEmailService.class), mock(NotificationDeliveryService.class),
             mock(EmailTemplateService.class), mock(PlayvilleDisclaimerCopy.class), mock(DisclaimerStatusStream.class),
             customers);
@@ -99,5 +107,74 @@ class DisclaimerServiceTest {
         assertThat(draft.getContentSha256()).isNotBlank();
         assertThat(branch.getActiveDisclaimerTemplate()).isSameAs(draft);
         verify(branches).save(branch);
+    }
+
+    @Test
+    void startTabletSigningCreatesDraftAndRequestInOneCall() {
+        Branch branch = signingBranch(true);
+        when(drafts.save(any(CustomerOnboardingDraft.class))).thenAnswer(inv -> {
+            CustomerOnboardingDraft d = inv.getArgument(0);
+            d.setId(41L);
+            when(drafts.findById(41L)).thenReturn(Optional.of(d));
+            return d;
+        });
+        when(requests.save(any(DisclaimerSigningRequest.class))).thenAnswer(inv -> {
+            DisclaimerSigningRequest q = inv.getArgument(0);
+            q.setId(77L);
+            return q;
+        });
+
+        DisclaimerView view = service.startTabletSigning(draftRequest(), "key-1");
+
+        assertThat(view.getId()).isEqualTo(77L);
+        assertThat(view.getDraftId()).isEqualTo(41L);
+        assertThat(view.getContentHtml()).isEqualTo("<p>Play safely.</p>");
+        verify(requests).findByBranchIdAndIdempotencyKey(1, "key-1:tablet");
+        assertThat(branch.getActiveDisclaimerTemplate().getTitle()).isEqualTo(view.getTitle());
+    }
+
+    @Test
+    void startTabletSigningRefusesWhenTabletSigningIsDisabled() {
+        signingBranch(false);
+        when(drafts.save(any(CustomerOnboardingDraft.class))).thenAnswer(inv -> {
+            CustomerOnboardingDraft d = inv.getArgument(0);
+            d.setId(42L);
+            when(drafts.findById(42L)).thenReturn(Optional.of(d));
+            return d;
+        });
+
+        assertThatThrownBy(() -> service.startTabletSigning(draftRequest(), "key-2"))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("Tablet signing is disabled");
+        verify(requests, never()).save(any());
+    }
+
+    @Test
+    void activeTemplateReturnsTheBranchDisclaimerText() {
+        signingBranch(true);
+
+        DisclaimerView view = service.activeTemplate();
+
+        assertThat(view.getTitle()).isEqualTo("PlayVille Guardian Disclaimer");
+        assertThat(view.getContentHtml()).isEqualTo("<p>Play safely.</p>");
+    }
+
+    private Branch signingBranch(boolean tabletEnabled) {
+        BranchContext.set(1, "NAL");
+        DisclaimerTemplate active = DisclaimerTemplate.builder().id(5L).status("PUBLISHED")
+                .templateCode("PLAYVILLE_WAIVER").version("1.0").title("PlayVille Guardian Disclaimer")
+                .contentHtml("<p>Play safely.</p>").build();
+        Branch branch = Branch.builder().id(1).tabletSignatureEnabled(tabletEnabled).activeDisclaimerTemplate(active).build();
+        when(branches.findByIdWithDisclaimerTemplate(1)).thenReturn(Optional.of(branch));
+        return branch;
+    }
+
+    private static DraftRequest draftRequest() {
+        DraftRequest r = new DraftRequest();
+        r.setParentName("Guardian");
+        r.setPhoneNumber("98765 43210");
+        r.setVisitPurpose("COMPLIMENTARY_TRIAL");
+        r.setChildren(List.of(Map.of("kidName", "Kid", "dob", "2022-01-01")));
+        return r;
     }
 }

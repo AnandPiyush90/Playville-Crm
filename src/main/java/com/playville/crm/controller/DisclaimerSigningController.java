@@ -32,6 +32,9 @@ import java.util.*;
     @PostMapping("/customer-onboarding/drafts/{id}/tablet-request") public ApiResponse<DisclaimerView> request(@PathVariable Long id,@RequestHeader(value="Idempotency-Key",required=false) String key){
         return ApiResponse.success(service.tabletRequest(id,key));
     }
+    @PostMapping("/customer-onboarding/tablet-signing") public ResponseEntity<ApiResponse<DisclaimerView>> startTabletSigning(@RequestHeader(value="Idempotency-Key",required=false) String key,@Valid @RequestBody DraftRequest r){
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(service.startTabletSigning(r,key)));
+    }
     @PostMapping("/customer-onboarding/drafts/{id}/email-request") public ApiResponse<DisclaimerView> emailRequest(@PathVariable Long id,@RequestHeader(value="Idempotency-Key",required=false) String key){
         return ApiResponse.success("Disclaimer email queued",service.emailRequest(id,key));
     }

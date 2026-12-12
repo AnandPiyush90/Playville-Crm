@@ -1,0 +1,40 @@
+# Public HTTPS entry point for PlayVille CRM: one domain serves both the Angular UI and the API.
+#   https://<domain>/api/*  -> Spring Boot (app:8080, context path /api/v1)
+#   https://<domain>/*      -> Angular static files (web:8080)
+# Same origin means the UI's relative /api/v1 calls work unchanged and the browser needs no CORS.
+# Caddy obtains and renews Let's Encrypt certificates automatically and redirects HTTP to HTTPS.
+# Values come from .env via docker-compose.prod.yml. This folder is mounted (not the single file),
+# so a re-uploaded Caddyfile is seen by `caddy reload`.
+{
+	email {$PLAYVILLE_ACME_EMAIL}
+}
+
+{$PLAYVILLE_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# The health endpoint is for Docker only; it is not served publicly.
+	@actuator path /api/v1/actuator /api/v1/actuator/*
+	respond @actuator 404
+
+	handle /api/* {
+		# Largest legitimate request is a disclaimer signature image (~700 KB as base64).
+		request_body {
+			max_size 5MB
+		}
+		# Caddy discards any X-Forwarded-For sent by the client and sets the real client IP,
+		# which the app trusts because Caddy is on the internal Docker network.
+		reverse_proxy app:8080
+	}
+
+	handle {
+		reverse_proxy web:8080
+	}
+}

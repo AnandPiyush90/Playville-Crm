@@ -65,25 +65,42 @@ services:
       db:
         condition: service_healthy
 
+  # Angular UI (static files on unprivileged nginx), built and published by the playville-crm-ui repo.
+  # No published port: only Caddy reaches it, over the internal Docker network.
+  web:
+    image: ${PLAYVILLE_UI_IMAGE:?PLAYVILLE_UI_IMAGE must be set in .env}
+    restart: unless-stopped
+    mem_limit: 128m
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
   caddy:
     image: caddy:2.10-alpine
     restart: unless-stopped
     mem_limit: 256m
     logging: *default-logging
     environment:
-      PLAYVILLE_API_DOMAIN: ${PLAYVILLE_API_DOMAIN:?PLAYVILLE_API_DOMAIN must be set in .env}
+      PLAYVILLE_DOMAIN: ${PLAYVILLE_DOMAIN:?PLAYVILLE_DOMAIN must be set in .env}
       PLAYVILLE_ACME_EMAIL: ${PLAYVILLE_ACME_EMAIL:?PLAYVILLE_ACME_EMAIL must be set in .env}
     ports:
       - "80:80"
       - "443:443"
       - "443:443/udp"
     volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Mount the folder, not the file: an uploaded replacement file would otherwise stay invisible.
+      - ./deploy/caddy:/etc/caddy:ro
       # Certificates and ACME account; keep this volume so certificates survive restarts.
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
       app:
+        condition: service_healthy
+      web:
         condition: service_healthy
 
   phpmyadmin:
